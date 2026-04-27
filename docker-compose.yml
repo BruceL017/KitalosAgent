@@ -1,0 +1,118 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ea-postgres
+    environment:
+      POSTGRES_USER: ea_user
+      POSTGRES_PASSWORD: ea_pass
+      POSTGRES_DB: enterprise_agent
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ea_user -d enterprise_agent"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ea-redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api-server:
+    build:
+      context: ./packages/api-server
+      dockerfile: Dockerfile
+    container_name: ea-api-server
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgres://ea_user:ea_pass@postgres:5432/enterprise_agent
+      REDIS_URL: redis://redis:6379
+      AGENT_RUNTIME_URL: http://agent-runtime:8000
+      INTERNAL_API_KEY: dev-internal-key-do-not-use-in-production
+      PORT: 3001
+    ports:
+      - "3002:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./packages/api-server:/app
+      - /app/node_modules
+    command: ["npm", "run", "dev"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  agent-runtime:
+    build:
+      context: ./packages/agent-runtime
+      dockerfile: Dockerfile
+    container_name: ea-agent-runtime
+    environment:
+      DATABASE_URL: postgresql+asyncpg://ea_user:ea_pass@postgres:5432/enterprise_agent
+      REDIS_URL: redis://redis:6379
+      API_SERVER_URL: http://api-server:3001
+      INTERNAL_API_KEY: dev-internal-key-do-not-use-in-production
+      PORT: 8000
+    ports:
+      - "8001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api-server:
+        condition: service_started
+    volumes:
+      - ./packages/agent-runtime:/app
+    command: ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  web-console:
+    build:
+      context: ./packages/web-console
+      dockerfile: Dockerfile
+    container_name: ea-web-console
+    environment:
+      VITE_API_URL: http://localhost:3002
+    ports:
+      - "3000:3000"
+    depends_on:
+      api-server:
+        condition: service_started
+    volumes:
+      - ./packages/web-console:/app
+      - /app/node_modules
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 || echo 'healthcheck'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  postgres_data:
+  redis_data:

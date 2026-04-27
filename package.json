@@ -1,0 +1,23 @@
+{
+  "name": "enterprise-agent",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "docker compose up --build",
+    "dev:db": "docker compose up postgres redis -d",
+    "stop": "docker compose down",
+    "clean": "docker compose down -v",
+    "smoke": "cd packages/agent-runtime && source .venv/bin/activate && python ../../smoke-test.py",
+    "test": "npm run test:python && npm run test:cli && npm run typecheck",
+    "test:python": "cd packages/agent-runtime && source .venv/bin/activate && python -m pytest tests/ -v --rootdir=.",
+    "test:cli": "cd apps/cli && npm run build && ./test-cli.sh",
+    "typecheck": "cd packages/api-server && npx tsc --noEmit && cd ../web-console && npx tsc --noEmit && cd ../../apps/cli && npx tsc --noEmit",
+    "build": "npm run build:api && npm run build:cli && npm run build:web",
+    "build:cli": "cd apps/cli && npm run build",
+    "build:web": "cd packages/web-console && npm run build",
+    "build:api": "cd packages/api-server && npm run build"
+  }
+}
